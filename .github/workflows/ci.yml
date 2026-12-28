@@ -42,7 +42,7 @@ jobs:
           go-version: "1.27.x"
       - run: test -z "$(gofmt -l . | tee /dev/stderr)"
       - run: go vet ./...
-      - run: shellcheck install.sh build.sh
+      - run: shellcheck install.sh build.sh scripts/release.sh
       - run: ./build.sh "ci-${GITHUB_SHA::7}"
       - run: docker build -t jellyfin-dlna . && docker run --rm jellyfin-dlna version
       - uses: actions/upload-artifact@v7

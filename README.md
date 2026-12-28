@@ -175,8 +175,16 @@ will, setzt `Storage=volatile` in `/etc/systemd/journald.conf`.
     GOARCH=386 go test ./...          # 32 Bit
     ./build.sh v1.2.3                 # alle Binaries nach dist/
 
-Release: `git tag v1.0.0 && git push origin v1.0.0`. GitHub Actions testet,
-baut und veröffentlicht. Dieser Ablauf versorgt auch die Selbst-Updates.
+### Neue Version veröffentlichen
+
+    make release
+
+Das Skript prüft, ob alles committet und hochgeladen ist und ob die Tests auf
+GitHub bestanden sind. Dann zeigt es die Änderungen, fragt nach der Art der
+Version und veröffentlicht erst nach ausdrücklicher Bestätigung. GitHub Actions
+testet, baut und stellt das Release bereit, aus dem sich auch die Selbst-Updates
+bedienen. Nötig sind nur `git`, `curl` und `make`, kein Go. `make status` zeigt
+den aktuellen Stand, `make` alle Befehle.
 
 | Paket | Aufgabe |
 |---|---|

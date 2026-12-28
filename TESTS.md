@@ -12,11 +12,16 @@
 | Bau aller vier Binaries | linux/amd64 |
 | Echtes Binary: Start ohne Jellyfin, 3000 Filme, zwei Streams über einen Serverneustart hinweg, SIGTERM. Spitze 32 MB RAM | linux/amd64, Fake-Jellyfin |
 | SSDP: Ankündigung, Suche und Abmeldung per Multicast | Container-Netz |
+| Echtes Binary gegen **echten Jellyfin 12.4**: Anmeldung, Filme, Serien, Cover, Original und Ausschnitt bytegleich, 416, Transcode AVI nach MPEG-TS (H.264, AAC), ffmpeg endet beim Trennen | linux/amd64 |
+| CI auf GitHub: Race, 386, ARMv6, Lint, vier Binaries, Docker-Image | GitHub Actions |
+| `make release` mit allen Fehlerfällen | lokales Test-Repository, simulierte GitHub-API |
 
 ## Offen (nicht ausgeführt)
 
 - echter Raspberry Pi, echter Fernseher, VLC
 - `install.sh` und die systemd-Units auf einem laufenden System
 - Selbst-Update gegen ein echtes GitHub-Release, einschließlich Rücknahme
-- Docker-Image (wird in der CI gebaut)
+- Docker-Image im Dauerbetrieb (gebaut und gestartet wurde es in der CI)
+- Release-Workflow (läuft erst mit der ersten Version)
+- Wiederaufnahme gegen einen echten Jellyfin (bisher nur Fake-Jellyfin)
 - arm64-Binary (nur gebaut)
