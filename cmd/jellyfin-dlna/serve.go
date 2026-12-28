@@ -24,7 +24,7 @@ import (
 const (
 	retryDelay   = 5 * time.Second
 	shutdownWait = 8 * time.Second
-	memoryLimit  = 80 << 20
+	baseMemory   = 64 << 20 // ohne Vorauslese-Puffer
 )
 
 func cmdServe(ctx context.Context, args []string) error {
@@ -47,9 +47,6 @@ func serve(ctx context.Context, cfg config.Config, out io.Writer) error {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: level}))
-	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(memoryLimit)
-	}
 	uuid, err := server.LoadUUID(cfg.StateDir)
 	if err != nil {
 		log.Warn("UUID nicht speicherbar, der TV sieht nach jedem Neustart ein neues Gerät", "fehler", err)
@@ -62,6 +59,10 @@ func serve(ctx context.Context, cfg config.Config, out io.Writer) error {
 	})
 	srv := server.New(cfg, uuid, version, jf, log)
 	handler := srv.Handler()
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(baseMemory + srv.Streams().Pool.Budget())
+	}
+	log.Info("Puffer je Stream: " + describeBuffer(cfg))
 
 	var healthURL atomic.Value
 	healthURL.Store("")

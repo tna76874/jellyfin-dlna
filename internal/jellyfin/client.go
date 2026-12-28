@@ -397,3 +397,6 @@ func (c *Client) Image(ctx context.Context, id, tag string, limit int64) ([]byte
 	}
 	return b, nil
 }
+
+// CloseIdleStreams verwirft ungenutzte Verbindungen für Streams.
+func (c *Client) CloseIdleStreams() { c.stream.CloseIdleConnections() }

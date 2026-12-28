@@ -10,10 +10,12 @@
 | Hash-Vergleich nach Abbrüchen, Stillstand und abgelaufenem Token | Fake-Jellyfin |
 | Token, Zugangsdaten und Jellyfin-Adresse nie in Antworten, Geheimnisse nie im Log | Fake-Jellyfin |
 | Bau aller vier Binaries | linux/amd64 |
-| Echtes Binary: Start ohne Jellyfin, 3000 Filme, zwei Streams über einen Serverneustart hinweg, SIGTERM. Spitze 32 MB RAM | linux/amd64, Fake-Jellyfin |
+| Echtes Binary: Start ohne Jellyfin, 3000 Filme, zwei Streams über einen Serverneustart hinweg, SIGTERM. Spitze 32 MB RAM (vor Einbau des Puffers) | linux/amd64, Fake-Jellyfin |
 | SSDP: Ankündigung, Suche und Abmeldung per Multicast | Container-Netz |
 | Echtes Binary gegen **echten Jellyfin 12.4**: Anmeldung, Filme, Serien, Cover, Original und Ausschnitt bytegleich, 416, Transcode AVI nach MPEG-TS (H.264, AAC), ffmpeg endet beim Trennen | linux/amd64 |
-| CI auf GitHub: Race, 386, ARMv6, Lint, vier Binaries, Docker-Image | GitHub Actions |
+| Puffer (32 MB je Stream): zwei Streams mit 10 Mbit/s, Server 15 s weg, TV erhält durchgehend Daten. Spitze 77 MB RAM | linux/amd64, Fake-Jellyfin |
+| Echter Jellyfin 12.4 mitten im Film abgeschossen und neu gestartet: empfangene Datei bytegleich | linux/amd64 |
+| CI auf GitHub (erster Commit, ohne Puffer): Race, 386, ARMv6, Lint, vier Binaries, Docker-Image | GitHub Actions |
 | `make release` mit allen Fehlerfällen | lokales Test-Repository, simulierte GitHub-API |
 
 ## Offen (nicht ausgeführt)
@@ -23,5 +25,4 @@
 - Selbst-Update gegen ein echtes GitHub-Release, einschließlich Rücknahme
 - Docker-Image im Dauerbetrieb (gebaut und gestartet wurde es in der CI)
 - Release-Workflow (läuft erst mit der ersten Version)
-- Wiederaufnahme gegen einen echten Jellyfin (bisher nur Fake-Jellyfin)
 - arm64-Binary (nur gebaut)

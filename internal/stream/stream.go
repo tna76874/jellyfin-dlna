@@ -19,7 +19,6 @@ import (
 )
 
 const (
-	bufferSize = 64 << 10
 	// So viel Fortschritt setzt den Zähler der Fehlversuche zurück.
 	progressReset = 256 << 10
 	// Ein pausierter TV darf lange blockieren, aber nicht ewig.
@@ -28,24 +27,28 @@ const (
 
 // Streamer beantwortet Medienanfragen des TVs.
 type Streamer struct {
-	JF  *jellyfin.Client
-	Log *slog.Logger
+	JF   *jellyfin.Client
+	Log  *slog.Logger
+	Pool *Pool
 
-	StallTimeout  time.Duration // Stillstand der Verbindung zu Jellyfin
-	StartAttempts int           // Versuche, bevor der TV einen Fehler sieht
-	MaxAttempts   int           // Versuche in Folge mitten im Stream
-	Backoff       time.Duration // erste Wartezeit, verdoppelt sich bis MaxBackoff
-	MaxBackoff    time.Duration
+	StallTimeout   time.Duration // Stillstand der Verbindung zu Jellyfin
+	TranscodeStall time.Duration // dasselbe bei Transcodes, ffmpeg braucht Anlaufzeit
+	HeaderTimeout  time.Duration // Warten auf Antwort beim Fortsetzen
+	StartAttempts  int           // Versuche, bevor der TV einen Fehler sieht
+	MaxAttempts    int           // Versuche in Folge mitten im Stream
+	Backoff        time.Duration // erste Wartezeit, verdoppelt sich bis MaxBackoff
+	MaxBackoff     time.Duration
 
 	active atomic.Int64
 	stops  sync.WaitGroup
 }
 
 // New erzeugt einen Streamer mit Standardwerten.
-func New(jf *jellyfin.Client, log *slog.Logger) *Streamer {
+func New(jf *jellyfin.Client, pool *Pool, log *slog.Logger) *Streamer {
 	return &Streamer{
-		JF: jf, Log: log, StallTimeout: 30 * time.Second, StartAttempts: 3, MaxAttempts: 10,
-		Backoff: 500 * time.Millisecond, MaxBackoff: 15 * time.Second,
+		JF: jf, Log: log, Pool: pool, StallTimeout: 10 * time.Second, TranscodeStall: time.Minute,
+		HeaderTimeout: 20 * time.Second, StartAttempts: 3, MaxAttempts: 40,
+		Backoff: 500 * time.Millisecond, MaxBackoff: 5 * time.Second,
 	}
 }
 
@@ -54,8 +57,6 @@ func (s *Streamer) Active() int64 { return s.active.Load() }
 
 // Wait wartet, bis beendete Transcodes bei Jellyfin abgemeldet sind.
 func (s *Streamer) Wait() { s.stops.Wait() }
-
-var buffers = sync.Pool{New: func() any { b := make([]byte, bufferSize); return &b }}
 
 // setDLNA setzt Header mit exakter Schreibweise: Manche TVs vergleichen
 // entgegen dem HTTP-Standard die Groß- und Kleinschreibung.
@@ -123,6 +124,24 @@ func (s *Streamer) open(ctx context.Context, f func(context.Context) (*http.Resp
 	return &upstream{Response: resp, cancel: cancel, stall: t, limit: s.StallTimeout}, nil
 }
 
+// openWithin bricht ab, wenn nach limit noch keine Antwort-Header da sind.
+func (s *Streamer) openWithin(ctx context.Context, limit time.Duration, f func(context.Context) (*http.Response, error)) (*upstream, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	t := time.AfterFunc(limit, cancel)
+	up, err := s.open(ctx, f)
+	if !t.Stop() && err == nil {
+		up.Close()
+		err = context.DeadlineExceeded
+	}
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	inner := up.cancel
+	up.cancel = func() { inner(); cancel() }
+	return up, nil
+}
+
 // Direct reicht die Originaldatei durch.
 func (s *Streamer) Direct(w http.ResponseWriter, r *http.Request, id string, res Resource) {
 	s.active.Add(1)
@@ -150,7 +169,12 @@ func (s *Streamer) Direct(w http.ResponseWriter, r *http.Request, id string, res
 		}
 		return
 	}
-	defer func() { up.Close() }()
+	handedOver := false
+	defer func() {
+		if !handedOver {
+			up.Close()
+		}
+	}()
 
 	h := w.Header()
 	switch up.StatusCode {
@@ -192,44 +216,58 @@ func (s *Streamer) Direct(w http.ResponseWriter, r *http.Request, id string, res
 	if r.Method == http.MethodHead {
 		return
 	}
-	if total < 0 {
-		// Ohne bekannte Größe ist keine Wiederaufnahme möglich.
-		if _, readErr, writeErr := copyStream(w, up, -1); writeErr == nil && readErr != io.EOF {
-			panic(http.ErrAbortHandler)
-		}
-		return
-	}
 
 	log.Info("Direktstream", "ab", pos, "bis", end, "größe", total)
+	handedOver = true
+	n, readErr, writeErr := s.pump(w, ctx, func(ctx context.Context, b *buffer) error {
+		if total < 0 {
+			// Ohne bekannte Größe ist keine Wiederaufnahme möglich.
+			defer up.Close()
+			_, err := fill(ctx, b, up, -1)
+			return err
+		}
+		return s.fetch(ctx, b, up, id, res.SourceID, pos, end, total, log)
+	})
+	s.finish(log, "Direktstream", n, readErr, writeErr)
+}
+
+// finish protokolliert das Ende eines Streams. Bei Fehlern der Quelle bricht
+// es die Verbindung hart ab: Der TV darf das nicht für das Dateiende halten.
+func (s *Streamer) finish(log *slog.Logger, kind string, n int64, readErr, writeErr error) {
+	switch {
+	case writeErr != nil:
+		log.Info("TV hat die Verbindung beendet", "art", kind, "gesendet", n)
+	case readErr != nil:
+		log.Error("Stream abgebrochen", "art", kind, "gesendet", n, "fehler", readErr)
+		panic(http.ErrAbortHandler)
+	default:
+		log.Info("vollständig gesendet", "art", kind, "gesendet", n)
+	}
+}
+
+// fetch füllt den Puffer mit den Bytes pos bis end und setzt nach Störungen
+// fort, während der TV aus dem Puffer weiterspielt.
+func (s *Streamer) fetch(ctx context.Context, b *buffer, up *upstream, id, source string, pos, end, total int64, log *slog.Logger) error {
 	first := up.Header
 	attempts, sinceReset := 0, int64(0)
 	for {
-		n, readErr, writeErr := copyStream(w, up, end-pos+1)
+		n, err := fill(ctx, b, up, end-pos+1)
+		up.Close()
 		pos += n
 		if pos > end {
-			return
+			return nil
 		}
-		if writeErr != nil || ctx.Err() != nil {
-			log.Info("TV hat die Verbindung beendet", "bei", pos)
-			return
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		if sinceReset += n; sinceReset >= progressReset {
 			attempts, sinceReset = 0, 0
 		}
-		up.Close()
-		log.Warn("Verbindung zu Jellyfin unterbrochen, setze fort", "bei", pos, "fehler", readErr)
-
-		next, err := s.resume(ctx, id, res.SourceID, pos, end, total, first, &attempts)
-		if err != nil {
-			if ctx.Err() == nil {
-				log.Error("Wiederaufnahme gescheitert", "bei", pos, "fehler", err)
-				// Harter Abbruch: Der TV darf das nicht für das Dateiende halten.
-				panic(http.ErrAbortHandler)
-			}
-			return
+		log.Warn("Verbindung zu Jellyfin unterbrochen, setze fort", "bei", pos, "im_puffer_kb", b.buffered()>>10, "fehler", err)
+		if up, err = s.resume(ctx, id, source, pos, end, total, first, &attempts); err != nil {
+			return fmt.Errorf("Wiederaufnahme bei %d: %w", pos, err)
 		}
-		up = next
-		log.Info("Stream fortgesetzt", "bei", pos)
+		log.Info("Stream fortgesetzt", "bei", pos, "im_puffer_kb", b.buffered()>>10)
 	}
 }
 
@@ -268,7 +306,9 @@ func (s *Streamer) resume(ctx context.Context, id, source string, pos, end, tota
 			return nil, err
 		}
 		*attempts++
-		up, err := s.open(ctx, func(ctx context.Context) (*http.Response, error) {
+		// Andere offene Verbindungen sind nach einer Störung meist auch tot.
+		s.JF.CloseIdleStreams()
+		up, err := s.openWithin(ctx, s.HeaderTimeout, func(ctx context.Context) (*http.Response, error) {
 			return s.JF.Stream(ctx, http.MethodGet, id, source, byteRange{pos, end}.header())
 		})
 		if err != nil {
@@ -311,36 +351,73 @@ func sameFile(resp *http.Response, pos, end, total int64, first http.Header) err
 	return nil
 }
 
-// copyStream kopiert höchstens limit Bytes (-1 = alles) und trennt Lese- von
-// Schreibfehlern. Alles vor limit gilt als Lesefehler, auch ein sauberes EOF.
-func copyStream(w http.ResponseWriter, src io.Reader, limit int64) (n int64, readErr, writeErr error) {
-	bp := buffers.Get().(*[]byte)
-	defer buffers.Put(bp)
-	rc := http.NewResponseController(w)
-	var deadline time.Time
+// fill liest höchstens limit Bytes (-1 = bis zum Ende) in den Puffer. Endet die
+// Quelle vor limit, ist auch ein sauberes EOF ein Fehler.
+func fill(ctx context.Context, b *buffer, src io.Reader, limit int64) (n int64, err error) {
 	for limit < 0 || n < limit {
-		buf := *bp
-		if limit >= 0 && limit-n < int64(len(buf)) {
-			buf = buf[:limit-n]
-		}
-		m, err := src.Read(buf)
-		if m > 0 {
-			if now := time.Now(); deadline.Sub(now) < clientWriteTimeout-time.Minute {
-				deadline = now.Add(clientWriteTimeout)
-				_ = rc.SetWriteDeadline(deadline)
-			}
-			k, werr := w.Write(buf[:m])
-			n += int64(k)
-			if werr != nil {
-				return n, nil, werr
-			}
-		}
+		p, err := b.reserve(ctx)
 		if err != nil {
-			// Vor der Pause alles ausliefern, was schon da ist.
-			return n, err, rc.Flush()
+			return n, err
+		}
+		if limit >= 0 && limit-n < int64(len(p)) {
+			p = p[:limit-n]
+		}
+		m, err := src.Read(p)
+		b.commit(m)
+		n += int64(m)
+		if err == io.EOF && limit < 0 {
+			return n, nil
+		}
+		if err != nil && n != limit {
+			return n, err
 		}
 	}
-	return n, nil, nil
+	return n, nil
+}
+
+// pump lässt source den Puffer füllen und sendet ihn gleichzeitig an den TV.
+// readErr ist der Fehler der Quelle, writeErr der des TVs.
+func (s *Streamer) pump(w http.ResponseWriter, tv context.Context, source func(context.Context, *buffer) error) (n int64, readErr, writeErr error) {
+	ctx, cancel := context.WithCancel(tv)
+	b := newBuffer(s.Pool)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		b.close(source(ctx, b))
+	}()
+	defer func() {
+		cancel() // beendet die Anfrage an Jellyfin sofort
+		<-done
+		b.release()
+	}()
+
+	rc := http.NewResponseController(w)
+	var deadline time.Time
+	for {
+		p, err := b.next(tv)
+		if tv.Err() != nil {
+			return n, nil, tv.Err()
+		}
+		if len(p) == 0 {
+			return n, err, rc.Flush()
+		}
+		if now := time.Now(); deadline.Sub(now) < clientWriteTimeout-time.Minute {
+			deadline = now.Add(clientWriteTimeout)
+			_ = rc.SetWriteDeadline(deadline)
+		}
+		m, err := w.Write(p)
+		n += int64(m)
+		if err != nil {
+			return n, nil, err
+		}
+		b.consume(m)
+		// Vor einer möglichen Pause nichts im HTTP-Puffer liegen lassen.
+		if b.buffered() == 0 {
+			if err := rc.Flush(); err != nil {
+				return n, nil, err
+			}
+		}
+	}
 }
 
 // Transcode liefert einen MPEG-TS-Strom unbekannter Länge.
@@ -386,21 +463,16 @@ func (s *Streamer) Transcode(w http.ResponseWriter, r *http.Request, id string, 
 		}
 		return
 	}
-	defer up.Close()
-	up.limit = max(up.limit, 2*s.StallTimeout) // ffmpeg braucht Anlaufzeit
+	up.limit = s.TranscodeStall
 
 	log.Info("Transcode gestartet")
 	w.WriteHeader(http.StatusOK)
-	n, readErr, writeErr := copyStream(w, up, -1)
-	switch {
-	case writeErr != nil || ctx.Err() != nil:
-		log.Info("TV hat die Verbindung beendet", "gesendet", n)
-	case readErr == io.EOF:
-		log.Info("Transcode vollständig gesendet", "gesendet", n)
-	default:
-		log.Error("Transcode abgebrochen, Wiederaufnahme ist hier nicht möglich", "gesendet", n, "fehler", readErr)
-		panic(http.ErrAbortHandler)
-	}
+	n, readErr, writeErr := s.pump(w, ctx, func(ctx context.Context, b *buffer) error {
+		defer up.Close()
+		_, err := fill(ctx, b, up, -1)
+		return err
+	})
+	s.finish(log, "Transcode", n, readErr, writeErr)
 }
 
 func (s *Streamer) stopTranscode(session string, log *slog.Logger) {

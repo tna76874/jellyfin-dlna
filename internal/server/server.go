@@ -52,7 +52,7 @@ func New(cfg config.Config, uuid, version string, jf *jellyfin.Client, log *slog
 		cfg: cfg, uuid: uuid, version: version, log: log, jf: jf,
 		lib:     library.New(jf, cfg.FriendlyName, time.Duration(cfg.CacheTTL), cfg.CacheMaxItems),
 		covers:  library.NewCache(24*time.Hour, coverCache),
-		streams: stream.New(jf, log),
+		streams: stream.New(jf, stream.NewPool(int64(cfg.BufferMB)<<20, stream.MemTotal()), log),
 		profile: stream.ProfileFrom(cfg),
 		started: time.Now(),
 	}

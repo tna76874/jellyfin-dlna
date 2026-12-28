@@ -20,7 +20,8 @@ TimeoutStartSec=60
 TimeoutStopSec=30
 # Antwortet der eigene HTTP-Server nicht mehr, startet systemd den Dienst neu.
 WatchdogSec=120
-MemoryMax=200M
+# Notbremse. Den Puffer begrenzt der Dienst selbst auf ein Viertel des RAMs.
+MemoryMax=60%
 
 NoNewPrivileges=yes
 CapabilityBoundingSet=

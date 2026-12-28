@@ -82,6 +82,18 @@ ask() {
 	export "$var=${value:-$default}"
 }
 
+# ask_number VARIABLE FRAGE STANDARD MIN MAX: wiederholt bei Fehleingaben.
+ask_number() {
+	local var=$1
+	[ -z "${!var:-}" ] || return 0
+	while :; do
+		ask "$var" "$2" "$3"
+		if [[ ${!var} =~ ^[0-9]{1,7}$ ]] && [ "$((10#${!var}))" -ge "$4" ] && [ "$((10#${!var}))" -le "$5" ]; then return; fi
+		echo "    Bitte nur eine Zahl von $4 bis $5 eingeben, ohne Einheit." >/dev/tty
+		unset "$var"
+	done
+}
+
 default_interface() { ip -4 route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1; }
 
 configure() {
@@ -99,7 +111,8 @@ configure() {
 		ask JFDLNA_PASSWORD "Jellyfin-Passwort (unsichtbar)" "" geheim
 		ask JFDLNA_INTERFACE "LAN-Interface zum Fernseher" "$(default_interface)"
 		ask JFDLNA_FRIENDLY_NAME "Anzeigename am Fernseher" Jellyfin
-		ask JFDLNA_MAX_BITRATE_KBPS "Höchstbitrate in kbit/s (etwa 80 % des Uploads am Jellyfin-Standort)" 10000
+		ask_number JFDLNA_MAX_BITRATE_KBPS "Höchstbitrate in kbit/s (etwa 80 % des Uploads am Jellyfin-Standort)" 10000 500 1000000
+		ask_number JFDLNA_BUFFER_MB "Puffer je Stream in MB, gleicht Aussetzer der Leitung aus (Enter genügt)" 32 0 1024
 	fi
 	"$BIN" init-config -output "$CONF"
 	say "Konfiguration geschrieben: $CONF"
@@ -185,7 +198,7 @@ main() {
 	say "Fertig. Der Dienst startet ab jetzt bei jedem Booten."
 	echo "    Status:        systemctl status $SVC"
 	echo "    Log:           journalctl -u $SVC -f"
-	echo "    Konfiguration: $CONF (danach: sudo systemctl restart $SVC)"
+	echo "    Einstellungen: sudo jellyfin-dlna set (zeigt alle, auch zum Ändern)"
 	echo "    Update:        sudo jellyfin-dlna update"
 }
 

@@ -45,8 +45,15 @@ Das Installationsskript entscheidet selbst. Von Hand gilt die Ausgabe von
 
 ## Konfiguration
 
-Datei: `/etc/jellyfin-dlna/config.json`, danach
-`sudo systemctl restart jellyfin-dlna`. Jedes Feld lässt sich durch eine
+Am einfachsten mit dem eingebauten Befehl. Er prüft den Wert, speichert ihn nur,
+wenn alles gültig ist, und startet den Dienst neu:
+
+    sudo jellyfin-dlna set                    # alle Einstellungen anzeigen
+    sudo jellyfin-dlna set buffer_mb 64       # ändern
+    sudo jellyfin-dlna set password           # fragt unsichtbar nach
+    sudo jellyfin-dlna set allowed_containers mkv,mp4
+
+Die Werte stehen in `/etc/jellyfin-dlna/config.json`. Jedes Feld lässt sich durch eine
 Umgebungsvariable `JFDLNA_<NAME>` überschreiben, z. B. `JFDLNA_HTTP_PORT`.
 Listen werden dort mit Komma getrennt.
 
@@ -61,6 +68,7 @@ Listen werden dort mit Komma getrennt.
 | `state_dir` | `/var/lib/jellyfin-dlna` | enthält nur die Geräte-UUID |
 | `mode` | `auto` | `direct`, `transcode` oder `auto` |
 | `max_bitrate_kbps` | `10000` | Grenze für Originale (`auto`) und Ziel für Transcodes |
+| `buffer_mb` | `32` | Vorauslese-Puffer je Stream im RAM, `0` schaltet ihn ab |
 | `max_height` | `1080` | höchste Auflösung |
 | `transcode_audio_codec` | `aac` | `aac` (Stereo) oder `ac3` (bis 5.1) |
 | `allowed_containers` | `mkv, mp4, ts` | was der Fernseher direkt abspielt |
@@ -73,6 +81,21 @@ Listen werden dort mit Komma getrennt.
 **Bitrate:** Der wichtigste Wert bei langsamer Leitung. Etwa 80 % des Uploads
 am Jellyfin-Standort eintragen, bei 10 Mbit/s also `8000`. Filme darüber
 rechnet Jellyfin im Modus `auto` herunter.
+
+**Puffer:** Der Proxy lädt voraus und hält den Vorrat im RAM, nie auf der
+SD-Karte. Stockt die Leitung, spielt der Fernseher daraus weiter, während der
+Proxy die Verbindung neu aufbaut und beim nächsten Byte fortsetzt.
+
+| `buffer_mb` | bei 5 Mbit/s | bei 10 Mbit/s | bei 20 Mbit/s |
+|---|---|---|---|
+| 32 | 53 s | 26 s | 13 s |
+| 64 | 107 s | 53 s | 26 s |
+| 128 | 214 s | 107 s | 53 s |
+
+Zu viel einstellen kann man nicht: Alle Puffer zusammen belegen höchstens ein
+Viertel des Arbeitsspeichers. Der Vorrat wächst nur, wenn die Leitung im Schnitt
+schneller ist als der Film, sonst hilft nur eine kleinere `max_bitrate_kbps`.
+Nach dem Spulen füllt er sich neu.
 
 **Modi:** `auto` liefert das Original, wenn Container, Codecs, Auflösung und
 Bitrate passen, sonst einen MPEG-TS-Transcode (H.264 mit AAC oder AC3).
@@ -156,7 +179,8 @@ Image neu bauen.
 | Server da, aber Fehler beim Öffnen | Jellyfin nicht erreichbar: `/healthz` zeigt `unreachable`. Tunnel prüfen. |
 | `login_failed` | Zugangsdaten falsch. Der Proxy versucht es erst nach 5 Minuten erneut, weil Jellyfin Konten nach wenigen Fehlversuchen sperrt. Nach der Korrektur den Dienst neu starten. |
 | Film startet nicht, Format nicht unterstützt | Codec aus `allowed_…` entfernen oder `mode` auf `transcode` stellen |
-| Film ruckelt oder lädt nach | `max_bitrate_kbps` senken |
+| Film ruckelt ständig | `sudo jellyfin-dlna set max_bitrate_kbps 6000` (Leitung zu langsam) |
+| Film hakt nur ab und zu | `sudo jellyfin-dlna set buffer_mb 64` (Aussetzer überbrücken) |
 | Kein Ton | Tonformat (oft DTS) aus `allowed_audio_codecs` entfernen, ggf. `ac3` als Ziel |
 | Spulen geht nicht | Es ist ein Transcode, siehe oben |
 | Neue Filme fehlen | bis zu `cache_ttl` warten, manche Fernseher puffern selbst |

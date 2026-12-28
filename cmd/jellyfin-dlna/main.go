@@ -28,6 +28,7 @@ Aufruf: jellyfin-dlna <Befehl> [Optionen]
 
   serve        Dienst starten (Standard)
   check        Konfiguration, Netzwerk und Jellyfin-Anmeldung prüfen
+  set          Einstellung anzeigen oder ändern, z. B. set buffer_mb 64
   update       aus den GitHub-Releases aktualisieren
   init-config  Konfiguration aus Umgebungsvariablen (JFDLNA_...) schreiben
   version      Version anzeigen
@@ -48,6 +49,8 @@ func main() {
 		err = cmdServe(ctx, args)
 	case "check":
 		err = cmdCheck(ctx, args)
+	case "set":
+		err = cmdSet(ctx, args)
 	case "update":
 		err = cmdUpdate(ctx, args)
 	case "init-config":
@@ -101,6 +104,7 @@ func cmdCheck(ctx context.Context, args []string) error {
 	} else {
 		fmt.Printf("Netzwerk:      %s, http://%s:%d/device.xml\n", lan.Interface.Name, lan.Addr(), cfg.HTTPPort)
 	}
+	fmt.Println("Puffer:       ", describeBuffer(cfg))
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	// Eigene Geräte-ID: Jellyfin beendet sonst die Sitzung des laufenden Dienstes.
@@ -150,6 +154,10 @@ func cmdInitConfig(args []string) error {
 		defer f.Close()
 		w = f
 	}
+	return writeConfig(w, cfg)
+}
+
+func writeConfig(w io.Writer, cfg config.Config) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	enc.SetEscapeHTML(false)

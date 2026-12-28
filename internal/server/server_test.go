@@ -70,7 +70,7 @@ func newEnv(t *testing.T, change ...func(*config.Config)) *env {
 	})
 	e.srv = server.New(cfg, uuid, "test", jf, log)
 	st := e.srv.Streams()
-	st.Backoff, st.MaxBackoff, st.StallTimeout = time.Millisecond, 10*time.Millisecond, 300*time.Millisecond
+	st.Backoff, st.MaxBackoff, st.StallTimeout, st.TranscodeStall = time.Millisecond, 10*time.Millisecond, 300*time.Millisecond, 600*time.Millisecond
 	e.proxy = httptest.NewServer(e.srv.Handler())
 	t.Cleanup(func() {
 		e.proxy.Close()
@@ -469,12 +469,12 @@ func TestResume(t *testing.T) {
 	t.Run("aufgeben", func(t *testing.T) {
 		e := newEnv(t)
 		path := addMovie(e, size)
-		e.jf.Set(func() { e.jf.CutAfter = make([]int64, 50); e.jf.CutAfter[0] = 1000 })
+		e.jf.Set(func() { e.jf.CutAfter = make([]int64, 100); e.jf.CutAfter[0] = 1000 })
 		if n, err := io.Copy(io.Discard, e.do("GET", path, "").Body); err == nil || n != 1000 {
 			t.Errorf("%d Bytes, Fehler %v", n, err)
 		}
-		if n := len(e.jf.Log("/stream")); n != 11 {
-			t.Errorf("%d Anfragen, erwartet 1 + 10 Versuche", n)
+		if n := len(e.jf.Log("/stream")); n != 41 {
+			t.Errorf("%d Anfragen, erwartet 1 + 40 Versuche", n)
 		}
 	})
 	for name, change := range map[string]func(*fakejellyfin.Server){
@@ -493,6 +493,59 @@ func TestResume(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Während Jellyfin weg ist, muss der TV weiter Daten aus dem Puffer bekommen.
+func TestBufferBridgesOutage(t *testing.T) {
+	const size, cut = 40 << 20, 24 << 20
+	e := newEnv(t)
+	st := e.srv.Streams()
+	st.Backoff, st.MaxBackoff, st.MaxAttempts = 20*time.Millisecond, 20*time.Millisecond, 1000
+	path := addMovie(e, size)
+	e.jf.Set(func() { e.jf.CutAfter = []int64{cut} })
+	resp := e.do("GET", path, "")
+	h := sha256.New()
+	if _, err := io.CopyN(h, resp.Body, 1000); err != nil {
+		t.Fatal(err)
+	}
+	// Der TV liest nicht, trotzdem lädt der Proxy bis zum Abbruch voraus.
+	wait(t, "Puffer füllt sich nicht", e.jf.Ended)
+	e.jf.Set(func() { e.jf.Down = true })
+	if _, err := io.CopyN(h, resp.Body, cut-1000); err != nil {
+		t.Fatalf("während des Ausfalls: %v", err)
+	}
+	e.jf.Set(func() { e.jf.Down = false })
+	if _, err := io.Copy(h, resp.Body); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprintf("%x", h.Sum(nil)) != hash(section(size, 0, size)) {
+		t.Error("Inhalt falsch")
+	}
+}
+
+// Auch ohne Puffer und mit mehr Streams, als das Budget hergibt, läuft alles.
+func TestSmallBufferManyStreams(t *testing.T) {
+	const size = 5_000_000
+	e := newEnv(t, func(c *config.Config) { c.BufferMB = 0 })
+	path := addMovie(e, size)
+	paused := e.do("GET", path, "") // hält Speicher, liest aber nie
+	want := hash(section(size, 0, size))
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() {
+			resp, err := http.Get(e.proxy.URL + path)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer resp.Body.Close()
+			if hash(resp.Body) != want {
+				t.Error("Inhalt falsch")
+			}
+		})
+	}
+	wg.Wait()
+	paused.Body.Close()
 }
 
 func TestStartRetriesAndFails(t *testing.T) {

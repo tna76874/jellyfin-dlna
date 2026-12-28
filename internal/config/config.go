@@ -13,6 +13,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -78,6 +79,7 @@ type Config struct {
 
 	Mode                string   `json:"mode"`
 	MaxBitrateKbps      int      `json:"max_bitrate_kbps"`
+	BufferMB            int      `json:"buffer_mb"`
 	MaxHeight           int      `json:"max_height"`
 	TranscodeAudioCodec string   `json:"transcode_audio_codec"`
 	AllowedContainers   []string `json:"allowed_containers"`
@@ -98,6 +100,7 @@ func Default() Config {
 		StateDir:            "/var/lib/jellyfin-dlna",
 		Mode:                ModeAuto,
 		MaxBitrateKbps:      10000,
+		BufferMB:            32,
 		MaxHeight:           1080,
 		TranscodeAudioCodec: "aac",
 		AllowedContainers:   []string{"mkv", "mp4", "ts"},
@@ -112,6 +115,15 @@ func Default() Config {
 // Read liest Datei und Umgebung, ohne die Werte zu prüfen. Fehlt die Datei am
 // Standardpfad (path == ""), genügen Umgebungsvariablen.
 func Read(path string) (Config, error) {
+	c, err := ReadFile(path)
+	if err != nil {
+		return c, err
+	}
+	return c, ApplyEnv(&c)
+}
+
+// ReadFile liest nur die Datei, ohne Umgebungsvariablen.
+func ReadFile(path string) (Config, error) {
 	c := Default()
 	explicit := path != ""
 	if !explicit {
@@ -129,7 +141,7 @@ func Read(path string) (Config, error) {
 	default:
 		return c, fmt.Errorf("Konfiguration nicht lesbar: %w", err)
 	}
-	return c, ApplyEnv(&c)
+	return c, nil
 }
 
 // Load liest und prüft die Konfiguration.
@@ -152,37 +164,85 @@ func describeJSON(b []byte, err error) error {
 
 // ApplyEnv überschreibt Felder aus JFDLNA_-Umgebungsvariablen.
 func ApplyEnv(c *Config) error {
-	v := reflect.ValueOf(c).Elem()
-	for i := range v.NumField() {
-		name := EnvPrefix + strings.ToUpper(v.Type().Field(i).Tag.Get("json"))
-		s, ok := os.LookupEnv(name)
-		if !ok {
-			continue
+	for _, name := range Names() {
+		env := EnvPrefix + strings.ToUpper(name)
+		if s, ok := os.LookupEnv(env); ok {
+			if err := c.Set(name, s); err != nil {
+				return fmt.Errorf("%s: %w", env, err)
+			}
 		}
-		f := v.Field(i)
-		switch p := f.Addr().Interface().(type) {
-		case *Duration:
-			d, err := time.ParseDuration(s)
-			if err != nil {
-				return fmt.Errorf("%s: ungültige Dauer", name)
-			}
-			*p = Duration(d)
-		case *[]string:
-			*p = nil
-			for _, e := range strings.Split(s, ",") {
-				if e = strings.TrimSpace(e); e != "" {
-					*p = append(*p, e)
-				}
-			}
-		case *int:
-			n, err := strconv.Atoi(s)
-			if err != nil {
-				return fmt.Errorf("%s: ganze Zahl erwartet", name)
-			}
-			*p = n
-		default:
-			f.SetString(s)
+	}
+	return nil
+}
+
+// Names liefert alle Einstellungen in der Reihenfolge der Datei.
+func Names() []string {
+	t := reflect.TypeFor[Config]()
+	names := make([]string, t.NumField())
+	for i := range names {
+		names[i] = t.Field(i).Tag.Get("json")
+	}
+	return names
+}
+
+func (c *Config) field(name string) (reflect.Value, error) {
+	i := slices.Index(Names(), name)
+	if i < 0 {
+		return reflect.Value{}, fmt.Errorf("Einstellung %q gibt es nicht. Möglich sind: %s", name, strings.Join(Names(), ", "))
+	}
+	return reflect.ValueOf(c).Elem().Field(i), nil
+}
+
+// IsSecret meldet, ob der Wert nicht angezeigt werden darf.
+func (c *Config) IsSecret(name string) bool {
+	f, err := c.field(name)
+	return err == nil && f.Type() == reflect.TypeFor[Secret]()
+}
+
+// Get liefert einen Wert als Text, Geheimnisse maskiert.
+func (c *Config) Get(name string) (string, error) {
+	f, err := c.field(name)
+	if err != nil {
+		return "", err
+	}
+	switch v := f.Interface().(type) {
+	case []string:
+		return strings.Join(v, ","), nil
+	case Duration:
+		return time.Duration(v).String(), nil
+	default:
+		return fmt.Sprint(v), nil
+	}
+}
+
+// Set übernimmt einen Wert aus Text. Listen werden mit Komma getrennt.
+func (c *Config) Set(name, value string) error {
+	f, err := c.field(name)
+	if err != nil {
+		return err
+	}
+	switch p := f.Addr().Interface().(type) {
+	case *Duration:
+		d, err := time.ParseDuration(strings.TrimSpace(value))
+		if err != nil {
+			return errors.New("Dauer erwartet, z. B. 5m")
 		}
+		*p = Duration(d)
+	case *[]string:
+		*p = nil
+		for _, e := range strings.Split(value, ",") {
+			if e = strings.TrimSpace(e); e != "" {
+				*p = append(*p, e)
+			}
+		}
+	case *int:
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil {
+			return errors.New("ganze Zahl ohne Einheit erwartet, z. B. 64")
+		}
+		*p = n
+	default:
+		f.SetString(value)
 	}
 	return nil
 }
@@ -235,6 +295,9 @@ func (c *Config) Validate() error {
 	}
 	if c.MaxBitrateKbps < 500 || c.MaxBitrateKbps > 1000000 {
 		bad("max_bitrate_kbps muss zwischen 500 und 1000000 liegen")
+	}
+	if c.BufferMB < 0 || c.BufferMB > 1024 {
+		bad("buffer_mb muss zwischen 0 und 1024 liegen")
 	}
 	if c.MaxHeight < 144 || c.MaxHeight > 4320 {
 		bad("max_height muss zwischen 144 und 4320 liegen")

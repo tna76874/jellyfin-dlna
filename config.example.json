@@ -10,6 +10,7 @@
   "state_dir": "/var/lib/jellyfin-dlna",
   "mode": "auto",
   "max_bitrate_kbps": 10000,
+  "buffer_mb": 32,
   "max_height": 1080,
   "transcode_audio_codec": "aac",
   "allowed_containers": ["mkv", "mp4", "ts"],
