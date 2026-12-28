@@ -1,0 +1,21 @@
+{
+  "jellyfin_url": "http://127.0.0.1:8096",
+  "username": "fernseher",
+  "password": "HIER-PASSWORT-EINTRAGEN",
+  "api_key": "",
+  "user_id": "",
+  "interface": "eth0",
+  "http_port": 8097,
+  "friendly_name": "Jellyfin",
+  "state_dir": "/var/lib/jellyfin-dlna",
+  "mode": "auto",
+  "max_bitrate_kbps": 10000,
+  "max_height": 1080,
+  "transcode_audio_codec": "aac",
+  "allowed_containers": ["mkv", "mp4", "ts"],
+  "allowed_video_codecs": ["h264", "hevc"],
+  "allowed_audio_codecs": ["aac", "ac3", "eac3", "mp3"],
+  "cache_ttl": "5m",
+  "cache_max_items": 10000,
+  "log_level": "info"
+}

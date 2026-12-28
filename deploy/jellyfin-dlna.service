@@ -1,0 +1,46 @@
+[Unit]
+Description=DLNA-Proxy für Jellyfin
+Documentation=https://github.com/tna76874/jellyfin-dlna
+# Netzwerk und Tunnel müssen nicht bereit sein, der Dienst wartet selbst.
+After=network.target
+# Nie aufgeben, egal wie oft neu gestartet wurde.
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/local/bin/jellyfin-dlna serve -config /etc/jellyfin-dlna/config.json
+User=jellyfin-dlna
+Group=jellyfin-dlna
+StateDirectory=jellyfin-dlna
+
+Restart=always
+RestartSec=5
+TimeoutStartSec=60
+TimeoutStopSec=30
+# Antwortet der eigene HTTP-Server nicht mehr, startet systemd den Dienst neu.
+WatchdogSec=120
+MemoryMax=200M
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

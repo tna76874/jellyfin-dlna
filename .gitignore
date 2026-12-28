@@ -1,0 +1,5 @@
+/dist/
+/jellyfin-dlna
+config.json
+*.test
+*.out

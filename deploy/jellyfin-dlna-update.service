@@ -1,0 +1,16 @@
+[Unit]
+Description=Update von jellyfin-dlna
+Documentation=https://github.com/tna76874/jellyfin-dlna
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# Läuft als root, weil das Binary in /usr/local/bin ersetzt wird.
+Type=oneshot
+ExecStart=/usr/local/bin/jellyfin-dlna update -auto -config /etc/jellyfin-dlna/config.json
+TimeoutStartSec=30min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/usr/local/bin

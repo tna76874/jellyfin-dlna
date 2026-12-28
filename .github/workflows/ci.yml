@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Race-Test (amd64)", flags: "-race" }
+          - { name: "Test (32 Bit, 386)", goarch: "386" }
+          - { name: "Test (32 Bit, ARMv6)", goarch: arm, goarm: "6", qemu: true }
+    env:
+      GOARCH: ${{ matrix.goarch || 'amd64' }}
+      GOARM: ${{ matrix.goarm }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.x"
+      - if: matrix.qemu
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user-binfmt
+      - run: go test ${{ matrix.flags }} ./...
+
+  lint:
+    name: Lint und Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.x"
+      - run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go vet ./...
+      - run: shellcheck install.sh build.sh
+      - run: ./build.sh "ci-${GITHUB_SHA::7}"
+      - run: docker build -t jellyfin-dlna . && docker run --rm jellyfin-dlna version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binaries
+          path: dist/
+          retention-days: 14
