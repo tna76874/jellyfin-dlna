@@ -17,14 +17,17 @@ Der Pi transcodiert nie selbst.
 Das Skript wählt das passende Binary, prüft die Prüfsumme, fragt Jellyfin-URL,
 Benutzer, Passwort, Interface und Bitrate ab, legt den Benutzer `jellyfin-dlna`
 ohne Root-Rechte an und richtet den systemd-Dienst samt Update-Timer ein.
-Erneutes Ausführen repariert oder aktualisiert die Installation, die
-Konfiguration bleibt erhalten.
+Das Skript darf beliebig oft laufen. Gibt es schon eine Konfiguration, zeigt es
+sie und fragt: so lassen (Enter), Wert für Wert anpassen oder zurücksetzen. Vor
+jeder Änderung legt es eine Sicherung in `/etc/jellyfin-dlna/backup` ab. Bricht
+man ab, bleibt die alte Konfiguration stehen.
 
 | Option | Wirkung |
 |---|---|
 | `--binary DATEI` | selbst gebautes Binary statt Download |
 | `--version v1.2.3` | bestimmte Version |
 | `--no-auto-update` | ohne täglichen Update-Timer |
+| `--auto-update` | Update-Timer wieder einschalten (ein abgeschalteter bleibt sonst aus) |
 | `--uninstall` | entfernen, Konfiguration behalten |
 | `--purge` | alles entfernen |
 
@@ -142,10 +145,22 @@ kontrolliert, kontrolliert auch die Updates: Bitte 2FA aktivieren.
 | UDP 1900 | eingehend, Multicast 239.255.255.250 | Suche (SSDP) |
 | TCP 8097 | eingehend aus dem LAN | Verzeichnis und Streams |
 
-Mit `ufw` (Netz anpassen):
+Am Router nichts freigeben, der Proxy gehört nur ins Heimnetz.
 
-    sudo ufw allow from 192.168.0.0/16 to any port 1900 proto udp
-    sudo ufw allow from 192.168.0.0/16 to any port 8097 proto tcp
+Ist `ufw` installiert, legt `install.sh` das Profil
+`/etc/ufw/applications.d/jellyfin-dlna` mit beiden Ports an. Ist `ufw` aktiv,
+bietet es an, den Zugriff aus dem Netz des LAN-Interfaces zu erlauben. Es schaltet
+`ufw` nie selbst ein. Von Hand, hier für `192.168.178.x`:
+
+    # einschalten
+    sudo ufw allow from 192.168.178.0/24 to any app jellyfin-dlna
+    # ausschalten
+    sudo ufw delete allow from 192.168.178.0/24 to any app jellyfin-dlna
+    # prüfen
+    sudo ufw status
+
+Nach einer Änderung von `http_port` oder einem Wechsel des Heimnetzes
+`install.sh` noch einmal ausführen, dann passt es Profil und Freigabe an.
 
 Der Proxy lauscht nur auf der LAN-IP und nimmt nur private Adressen an. Eine
 Anmeldung kennt DLNA nicht: Jedes Gerät im LAN kann die Filme sehen.

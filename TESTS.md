@@ -17,12 +17,12 @@
 | Echter Jellyfin 12.4 mitten im Film abgeschossen und neu gestartet: empfangene Datei bytegleich | linux/amd64 |
 | CI auf GitHub (erster Commit, ohne Puffer): Race, 386, ARMv6, Lint, vier Binaries, Docker-Image | GitHub Actions |
 | `make release` mit allen Fehlerfällen | lokales Test-Repository, simulierte GitHub-API |
+| `install.sh` mit v1.0.0: Neuinstallation, lassen, anpassen, zurücksetzen, Abbruch, beschädigte Datei, ohne Terminal, anderer Port, anderes Netz, Deinstallation | isolierter Namespace, echtes `ufw` 0.36.2, `systemctl` simuliert |
 
 ## Offen (nicht ausgeführt)
 
 - echter Raspberry Pi, echter Fernseher, VLC
-- `install.sh` und die systemd-Units auf einem laufenden System
+- `install.sh` und die Units mit echtem systemd
 - Selbst-Update gegen ein echtes GitHub-Release, einschließlich Rücknahme
 - Docker-Image im Dauerbetrieb (gebaut und gestartet wurde es in der CI)
-- Release-Workflow (läuft erst mit der ersten Version)
 - arm64-Binary (nur gebaut)
