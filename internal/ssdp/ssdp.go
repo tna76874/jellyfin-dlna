@@ -75,7 +75,7 @@ func (s *Server) Run(ctx context.Context) error {
 	defer stop()
 
 	var wg sync.WaitGroup
-	wg.Go(func() { s.announce(ctx, send) })
+	wg.Go(func() { s.announce(ctx, recv, send) })
 	err = s.serve(ctx, recv, send)
 	cancel()
 	wg.Wait()
@@ -105,7 +105,26 @@ func (s *Server) sender(ctx context.Context) (net.PacketConn, error) {
 	return c, nil
 }
 
-func (s *Server) announce(ctx context.Context, c net.PacketConn) {
+// rejoin meldet den Rechner neu für die Multicast-Gruppe an. Router und
+// Switches vergessen Mitglieder nach einigen Minuten, wenn deren Firewall die
+// IGMP-Nachfragen verwirft (Standard bei ufw). Suchanfragen kämen dann nicht
+// mehr an. Die neue Anmeldung wirkt ohne Nachfrage.
+func rejoin(c *net.UDPConn, ifindex int) error {
+	rc, err := c.SyscallConn()
+	if err != nil {
+		return err
+	}
+	m := syscall.IPMreqn{Multiaddr: [4]byte(group.IP.To4()), Ifindex: int32(ifindex)}
+	var serr error
+	err = rc.Control(func(fd uintptr) {
+		// Fehler beim Abmelden sind egal: Dann bestand keine Anmeldung mehr.
+		_ = syscall.SetsockoptIPMreqn(int(fd), syscall.IPPROTO_IP, syscall.IP_DROP_MEMBERSHIP, &m)
+		serr = syscall.SetsockoptIPMreqn(int(fd), syscall.IPPROTO_IP, syscall.IP_ADD_MEMBERSHIP, &m)
+	})
+	return errors.Join(err, serr)
+}
+
+func (s *Server) announce(ctx context.Context, recv *net.UDPConn, c net.PacketConn) {
 	wait := func(d time.Duration) bool {
 		t := time.NewTimer(d)
 		defer t.Stop()
@@ -124,6 +143,9 @@ func (s *Server) announce(ctx context.Context, c net.PacketConn) {
 		}
 	}
 	for wait(notifyInterval) {
+		if err := rejoin(recv, s.LAN.Interface.Index); err != nil {
+			s.Log.Warn("Multicast-Anmeldung nicht erneuert", "fehler", err)
+		}
 		s.notify(c, "ssdp:alive")
 	}
 }

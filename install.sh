@@ -249,23 +249,39 @@ configure() {
 	done
 }
 
-# fw_rules: vorhandene Freigaben unseres Profils, z. B. "allow from ... app ..."
-fw_rules() { LC_ALL=C ufw show added 2>/dev/null | sed -n "s/^ufw \(allow .*app $SVC\)\( .*\)\{0,1\}$/\1/p"; }
+# fw_rules: unsere vorhandenen Freigaben, ohne "ufw" und Kommentar
+fw_rules() {
+	LC_ALL=C ufw show added 2>/dev/null |
+		sed -n "s/^ufw \(allow .*app $SVC\)\( .*\)\{0,1\}$/\1/p; s/^ufw \(allow .*proto igmp\) comment '$SVC'$/\1/p"
+}
 
-# fw_delete AUSSER: entfernt unsere Freigaben bis auf die angegebene.
+# has_rule REGEL
+has_rule() { [[ $'\n'$(fw_rules)$'\n' == *$'\n'"$1"$'\n'* ]]; }
+
+# fw_delete NETZ: entfernt unsere Freigaben für alle anderen Netze ("" = alle).
 fw_delete() {
 	local rule words
 	while IFS= read -r rule; do
-		[ -n "$rule" ] && [ "$rule" != "$1" ] || continue
+		[ -n "$rule" ] || continue
+		if [ -n "$1" ] && [[ $rule == "allow from $1 "* ]]; then continue; fi
 		read -ra words <<<"$rule"
 		ufw delete "${words[@]}" >/dev/null
 		say "Alte Freigabe entfernt: $rule"
 	done <<<"$(fw_rules)"
 }
 
+# fw_allow REGEL...: legt Freigaben an, gekennzeichnet für die Deinstallation.
+fw_allow() {
+	local rule words
+	for rule in "$@"; do
+		read -ra words <<<"$rule"
+		ufw "${words[@]}" comment "$SVC" >/dev/null
+	done
+}
+
 # firewall INTERFACE: legt das ufw-Profil an und bietet die Freigabe an.
 firewall() {
-	local iface=$1 port net='' rule
+	local iface=$1 port net='' rule igmp
 	if ! command -v ufw >/dev/null || [ ! -d "$UFW_APPS" ]; then
 		say "Firewall: ufw ist nicht installiert, es ist nichts freizugeben."
 		echo "    Wird ufw später eingerichtet, dieses Skript noch einmal ausführen."
@@ -290,24 +306,34 @@ EOF
 		return
 	fi
 	rule="allow from $net to any app $SVC"
+	# Ohne IGMP vergisst der Router den Pi nach ein paar Minuten und leitet ihm
+	# keine Suchanfragen mehr weiter.
+	igmp="allow from $net to 224.0.0.0/4 proto igmp"
 
-	if [[ $'\n'$(fw_rules)$'\n' == *$'\n'"$rule"$'\n'* ]]; then
+	if has_rule "$rule" && has_rule "$igmp"; then
 		say "Firewall: Freigabe für $net besteht bereits."
+	elif has_rule "$rule"; then
+		fw_allow "$rule" "$igmp"
+		say "Firewall: Freigabe für $net um IGMP ergänzt, damit die Suche dauerhaft klappt."
 	elif [[ $(LC_ALL=C ufw status) != "Status: active"* ]]; then
 		say "Firewall: ufw ist ausgeschaltet und blockiert nichts, keine Freigabe nötig."
 	elif have_tty && yes_no "Firewall: ufw ist aktiv. Zugriff aus dem Heimnetz $net erlauben?"; then
-		# shellcheck disable=SC2086 # Regel besteht bewusst aus mehreren Wörtern
-		ufw $rule >/dev/null
+		fw_allow "$rule" "$igmp"
 		say "Firewall: Freigabe für $net angelegt."
-		fw_delete "$rule"
+		fw_delete "$net"
 	else
 		say "Firewall: ufw ist aktiv, der Zugriff ist NICHT freigegeben. Der Fernseher findet den Server so nicht."
 	fi
 	cat <<EOF
-    Netz von $iface: $net, Ports: 1900/udp und $port/tcp
-    Freigabe einschalten:  sudo ufw $rule
-    Freigabe ausschalten:  sudo ufw delete $rule
-    Prüfen:                sudo ufw status
+    Netz von $iface: $net, Ports: 1900/udp und $port/tcp, dazu IGMP
+    Freigabe einschalten:
+      sudo ufw $rule
+      sudo ufw $igmp comment $SVC
+    Freigabe ausschalten:
+      sudo ufw delete $rule
+      sudo ufw delete $igmp
+    Prüfen:
+      sudo ufw status
 EOF
 }
 

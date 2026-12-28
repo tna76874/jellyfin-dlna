@@ -143,6 +143,7 @@ kontrolliert, kontrolliert auch die Updates: Bitte 2FA aktivieren.
 | Port | Richtung | Zweck |
 |---|---|---|
 | UDP 1900 | eingehend, Multicast 239.255.255.250 | Suche (SSDP) |
+| IGMP | eingehend vom Router | hält die Suche dauerhaft am Leben |
 | TCP 8097 | eingehend aus dem LAN | Verzeichnis und Streams |
 
 Am Router nichts freigeben, der Proxy gehört nur ins Heimnetz.
@@ -154,10 +155,17 @@ bietet es an, den Zugriff aus dem Netz des LAN-Interfaces zu erlauben. Es schalt
 
     # einschalten
     sudo ufw allow from 192.168.178.0/24 to any app jellyfin-dlna
+    sudo ufw allow from 192.168.178.0/24 to 224.0.0.0/4 proto igmp comment jellyfin-dlna
     # ausschalten
     sudo ufw delete allow from 192.168.178.0/24 to any app jellyfin-dlna
+    sudo ufw delete allow from 192.168.178.0/24 to 224.0.0.0/4 proto igmp
     # prüfen
     sudo ufw status
+
+Die IGMP-Regel ist wichtig: Der Router fragt regelmäßig nach, wer Suchanfragen
+bekommen will. `ufw` verwirft diese Nachfragen sonst, und der Fernseher findet den
+Server nach einigen Minuten nicht mehr. Der Proxy meldet sich zusätzlich alle
+2 Minuten von selbst neu an.
 
 Nach einer Änderung von `http_port` oder einem Wechsel des Heimnetzes
 `install.sh` noch einmal ausführen, dann passt es Profil und Freigabe an.
@@ -191,6 +199,7 @@ Image neu bauen.
 | Symptom | Ursache und Abhilfe |
 |---|---|
 | Fernseher findet den Server nicht | `sudo jellyfin-dlna check`. Stimmt `interface`? Gleiches Netz, kein Gast-WLAN, Firewall offen? Am Router „IGMP Snooping“ oder „AP-Isolation“ abschalten. Fernseher ganz aus- und einschalten. |
+| Server wird nur kurz nach dem Start gefunden | Firewall verwirft IGMP: `install.sh` noch einmal ausführen |
 | Server da, aber Fehler beim Öffnen | Jellyfin nicht erreichbar: `/healthz` zeigt `unreachable`. Tunnel prüfen. |
 | `login_failed` | Zugangsdaten falsch. Der Proxy versucht es erst nach 5 Minuten erneut, weil Jellyfin Konten nach wenigen Fehlversuchen sperrt. Nach der Korrektur den Dienst neu starten. |
 | Film startet nicht, Format nicht unterstützt | Codec aus `allowed_…` entfernen oder `mode` auf `transcode` stellen |

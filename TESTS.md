@@ -18,11 +18,11 @@
 | CI auf GitHub (erster Commit, ohne Puffer): Race, 386, ARMv6, Lint, vier Binaries, Docker-Image | GitHub Actions |
 | `make release` mit allen Fehlerfällen | lokales Test-Repository, simulierte GitHub-API |
 | `install.sh` mit v1.0.0: Neuinstallation, lassen, anpassen, zurücksetzen, Abbruch, beschädigte Datei, ohne Terminal, anderer Port, anderes Netz, Deinstallation | isolierter Namespace, echtes `ufw` 0.36.2, `systemctl` simuliert |
+| Installation auf echtem ARM-Gerät (arm64, systemd, `ufw`) mit Jellyfin 12.4; Verzeichnis, Original und DLNA-Suche vom Laptop im WLAN aus | Heimnetz mit FRITZ!Box |
+| Firewall-Freigabe samt IGMP: neu, ergänzen, Netzwechsel, Deinstallation; regelmäßige Multicast-Neuanmeldung als IGMP-Paket mitgeschnitten (Intervall auf 6 s verkürzt) | isolierter Namespace, echtes `ufw` 0.36.2 |
 
 ## Offen (nicht ausgeführt)
 
-- echter Raspberry Pi, echter Fernseher, VLC
-- `install.sh` und die Units mit echtem systemd
+- echter Fernseher, Wiedergabe in VLC
 - Selbst-Update gegen ein echtes GitHub-Release, einschließlich Rücknahme
 - Docker-Image im Dauerbetrieb (gebaut und gestartet wurde es in der CI)
-- arm64-Binary (nur gebaut)

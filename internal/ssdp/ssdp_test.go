@@ -111,3 +111,40 @@ func TestMulticast(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestRejoin(t *testing.T) {
+	lan, err := netif.Find("")
+	if err != nil {
+		t.Skip("kein LAN-Interface:", err)
+	}
+	s := &Server{LAN: lan}
+	send, err := s.sender(context.Background())
+	if err != nil {
+		t.Skip("kein Multicast möglich:", err)
+	}
+	defer send.Close()
+	recv, err := net.ListenMulticastUDP("udp4", lan.Interface, group)
+	if err != nil {
+		t.Skip("kein Multicast möglich:", err)
+	}
+	defer recv.Close()
+	for i := range 3 {
+		if err := rejoin(recv, lan.Interface.Index); err != nil {
+			t.Fatal(err)
+		}
+		want := "rejoin-test-" + string(rune('a'+i))
+		if _, err := send.WriteTo([]byte(want), group); err != nil {
+			t.Fatal(err)
+		}
+		_ = recv.SetReadDeadline(time.Now().Add(5 * time.Second))
+		for buf := make([]byte, 4096); ; {
+			n, _, err := recv.ReadFrom(buf)
+			if err != nil {
+				t.Fatal("nach Neuanmeldung kein Empfang:", err)
+			}
+			if string(buf[:n]) == want {
+				break
+			}
+		}
+	}
+}
